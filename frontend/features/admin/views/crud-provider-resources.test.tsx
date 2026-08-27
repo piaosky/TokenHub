@@ -237,6 +237,7 @@ describe("pre-filled account-resource modal cancel path", () => {
             status: "active",
           },
         }}
+        api={{ baseURL: "http://localhost", adminToken: "" }}
         data={data}
         currentUser={adminUser}
         loading={false}

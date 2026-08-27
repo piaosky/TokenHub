@@ -81,7 +81,7 @@ export function AdminConsole({ defaultBaseURL }: { defaultBaseURL: string }) {
   const [confirmDelete, setConfirmDelete] = useState<ConfirmState<any> | null>(null);
   const [confirmRestoreModels, setConfirmRestoreModels] = useState(false);
   const [issuedKey, setIssuedKey] = useState("");
-  const loadRef = useRef<(view?: ViewKey) => Promise<void>>(async () => undefined);
+  const loadRef = useRef<(view?: ViewKey) => Promise<AppData | null>>(async () => null);
   const [reportHistory, setReportHistory] = useState<ReportExportHistoryItem[]>([]);
   const [resetToken, setResetToken] = useState("");
 
