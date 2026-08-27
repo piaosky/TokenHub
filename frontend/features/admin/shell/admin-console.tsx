@@ -499,8 +499,10 @@ export function AdminConsole({ defaultBaseURL }: { defaultBaseURL: string }) {
       }
 
       merged = mergeLoadedData(dataRef.current, loaded);
-      setData(merged);
-      dataRef.current = merged;
+      // Functional update keeps the official merge semantics when concurrent
+      // loads race (usage polling vs. view switches); the render-time
+      // dataRef sync above refreshes the ref for the next load.
+      setData((current) => mergeLoadedData(current, loaded));
       if (skippedResources.length > 0) {
         setNotice(permissionPartialLoadMessage(skippedResources));
       }
@@ -1122,7 +1124,7 @@ export function AdminConsole({ defaultBaseURL }: { defaultBaseURL: string }) {
           onClose={() => setProviderCreateOpen(false)}
           onSaved={async () => {
             setProviderCreateOpen(false);
-            const knownProviderIDs = new Set(data.providers.map((provider) => provider.id));
+            const knownProviderIDs = new Set(dataRef.current.providers.map((provider) => provider.id));
             const reloaded = await load();
             // After the reload, guide the admin straight to the account-resource
             // form pre-filled for the newly created Provider so the direct key can

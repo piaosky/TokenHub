@@ -98,6 +98,7 @@ export const providerResourceTranslations = {
     "重置已经完成，但最新用量或重置次数刷新失败；旧数据已清除，请点击“刷新用量与重置次数”重试。": "The reset completed, but the latest usage or reset credits could not be refreshed. Stale data was cleared; refresh usage and reset credits to try again.",
     "保存为全量覆盖：清空调度字段（RPM/TPM/最大并发）后保存会把对应字段重置为 0。": "Saving overwrites the whole resource: clearing scheduling fields (RPM/TPM/max concurrency) and saving resets those fields to 0.",
     "多管理员同时创建 Provider 时，资源表单可能需要手动确认 Provider 选择。": "When multiple admins create providers at the same time, double-check the selected provider in the resource form.",
+    "还没有账号资源": "No account resources yet",
   },
   ja: {
     "资源调度": "リソース調整",
@@ -198,5 +199,6 @@ export const providerResourceTranslations = {
     "重置已经完成，但最新用量或重置次数刷新失败；旧数据已清除，请点击“刷新用量与重置次数”重试。": "リセットは完了しましたが、最新の使用量またはリセット回数を更新できませんでした。古いデータは消去されています。使用量とリセット回数を更新して再試行してください。",
     "保存为全量覆盖：清空调度字段（RPM/TPM/最大并发）后保存会把对应字段重置为 0。": "保存はリソース全体を上書きします。スケジューリング項目（RPM/TPM/最大同時実行数）を空のまま保存すると、該当フィールドは 0 にリセットされます。",
     "多管理员同时创建 Provider 时，资源表单可能需要手动确认 Provider 选择。": "複数の管理者が同時に Provider を作成した場合、リソースフォームの Provider 選択を確認してください。",
+    "还没有账号资源": "アカウントリソースはまだありません",
   },
 } satisfies Record<"en" | "ja", Record<string, string>>;

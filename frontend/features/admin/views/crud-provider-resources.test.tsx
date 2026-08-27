@@ -1,7 +1,8 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { providerConfig, providerResourceConfig } from "../resources/provider-model-config";
-import { fireEvent } from "@testing-library/react";
+import { providerResourcePayload } from "../resources/payloads";
+
 import { EditModal } from "./settings-table";
 import { type AdminUser, type AppData, type Provider, type ProviderResource } from "../core/types";
 import { CrudView } from "./crud-projects";
@@ -254,5 +255,72 @@ describe("pre-filled account-resource modal cancel path", () => {
     closed = false;
     fireEvent.click(screen.getByTitle("关闭"));
     expect(closed).toBe(true);
+  });
+});
+
+describe("api_key resource save flow", () => {
+  it("collects the form values needed to persist a new api_key resource", async () => {
+    const data = appDataWithResource();
+    const saved: Array<Record<string, string>> = [];
+    const { container } = render(
+      <EditModal
+        state={{
+          config: providerResourceConfig(),
+          initialValues: {
+            provider_id: "prv_test",
+            resource_type: "api_key",
+            base_url: "",
+            status: "active",
+          },
+        }}
+        api={{ baseURL: "http://localhost", adminToken: "" }}
+        data={data}
+        loading={false}
+        onClose={() => {}}
+        onSave={(values) => { saved.push(values); }}
+      />,
+    );
+    const field = (key: string) =>
+      container.querySelector(`[data-field-key="${key}"] input, [data-field-key="${key}"] textarea`);
+    fireEvent.change(field("name")!, { target: { value: "glm-key-2" } });
+    fireEvent.change(field("api_key")!, { target: { value: "sk-save-flow-key" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]).toMatchObject({
+      name: "glm-key-2",
+      api_key: "sk-save-flow-key",
+      provider_id: "prv_test",
+      resource_type: "api_key",
+    });
+  });
+
+  it("maps scheduling fields onto the create payload and keeps clear-to-zero semantics", () => {
+    const payload = providerResourcePayload({
+      name: "glm-key-2",
+      provider_id: "prv_test",
+      resource_type: "api_key",
+      api_key: "sk-save-flow-key",
+      max_concurrency: "5",
+      rate_limit_rpm: "60",
+    });
+    expect(payload).toMatchObject({
+      provider_id: "prv_test",
+      resource_type: "api_key",
+      api_key: "sk-save-flow-key",
+      max_concurrency: 5,
+      rate_limit_rpm: 60,
+      weight: 100,
+      priority: 1,
+    });
+    const cleared = providerResourcePayload({
+      name: "glm-key-3",
+      provider_id: "prv_test",
+      resource_type: "api_key",
+      api_key: "sk-2",
+      max_concurrency: "",
+      rate_limit_rpm: "",
+    });
+    expect(cleared.max_concurrency).toBe(0);
+    expect(cleared.rate_limit_rpm).toBe(0);
   });
 });
