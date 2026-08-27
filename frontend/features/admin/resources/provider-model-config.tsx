@@ -77,7 +77,7 @@ export function providerResourceFieldConfigs(provider?: Provider): FieldConfig[]
     { key: "access_token", label: "访问 Token", type: "password", autoComplete: "new-password", visible: openAIAccountFieldVisible, help: "OpenAI subscription / Codex OAuth access token 或 PAT；保存后不会再次显示。" },
     { key: "refresh_token", label: "刷新 Token", type: "password", autoComplete: "new-password", visible: openAIAccountFieldVisible, help: "可选，保存到加密凭据中，用于后续自动刷新能力。" },
     { key: "id_token", label: "ID Token", type: "textarea", autoComplete: "off", visible: openAIAccountFieldVisible, help: "可选。填写后会自动提取账号邮箱、账号 ID、组织 ID 和计划类型。" },
-    { key: "api_key", label: "API Key", type: "password", autoComplete: "new-password", visible: (values) => values.resource_type !== "openai_subscription", help: "普通资源实例的上游 API Key；编辑时留空表示不修改。" },
+    { key: "api_key", label: "API Key", type: "password", autoComplete: "new-password", visible: (values) => values.resource_type !== "openai_subscription", help: "普通资源实例的上游 API Key，可直接粘贴 Provider 向导中填写的同一把 Key；编辑时留空表示不修改。资源启用后路由会自动改用该资源凭据，并参与并发和限流调度，Provider 直连 Key 保留不作废。" },
     { key: "account_email", label: "账号邮箱", autoComplete: "off", visible: openAIAccountFieldVisible },
     { key: "account_id", label: "账号 ID", autoComplete: "off", visible: openAIAccountFieldVisible },
     { key: "organization_id", label: "组织 ID", autoComplete: "off", visible: openAIAccountFieldVisible },
@@ -108,7 +108,7 @@ export function providerResourceFieldConfigs(provider?: Provider): FieldConfig[]
 export function providerResourceConfig(provider?: Provider): ResourceConfig<ProviderResource> {
   return {
     view: "providers",
-    title: "账号集成",
+    title: "账号资源",
     eyebrow: "Provider 账号资源",
     description: "把 OpenAI subscription、PAT 或普通 API Key 作为 Provider 资源实例加入账号池，并参与路由权重、并发和限流调度。",
     createLabel: "添加账号资源",
@@ -128,6 +128,12 @@ export function providerResourceConfig(provider?: Provider): ResourceConfig<Prov
     update: (ctx, item, values) => adminMutate(ctx, `/api/admin/provider-resources/${item.id}`, "PATCH", providerResourceUpdatePayload(values)),
     remove: (ctx, item) => adminDelete(ctx, `/api/admin/provider-resources/${item.id}`),
     actions: [
+      {
+        label: "打开渠道编辑",
+        title: "订阅账号的配额卡、真实请求测试和 Token 续租在 Provider 渠道编辑器中完成，点击打开对应渠道的编辑器。",
+        visible: (item) => item.resource_type === "openai_subscription",
+        providerEditor: (item, data) => findProvider(data, item.provider_id),
+      },
       {
         label: "续租 Token",
         title: "使用保存的 refresh token 续租账号访问 Token",

@@ -1149,7 +1149,7 @@ export function AdminConsole({ defaultBaseURL }: { defaultBaseURL: string }) {
                   status: "active",
                 },
               });
-              setNotice(tx("Provider 已创建。请填写资源凭据，添加后路由会自动使用该资源调度。"));
+              setNotice(tx("Provider 已创建。可以把向导中填写的 Key 粘贴为资源凭据：添加资源后路由会自动改用该资源凭据，参与并发和限流调度，Provider 直连 Key 保留不作废。"));
             }
           }}
           setLoading={setLoading}
@@ -1252,6 +1252,19 @@ export function AdminConsole({ defaultBaseURL }: { defaultBaseURL: string }) {
   );
 
   async function runResourceAction<T>(action: ResourceAction<T>, item: T, appData: AppData) {
+    if (action.providerEditor) {
+      // Rich provider-resource editing (OAuth accounts, quota cards, live
+      // tests) lives in the provider channel editor, so jump straight into
+      // it instead of the generic CRUD modal.
+      const provider = action.providerEditor(item, appData);
+      if (provider) {
+        setProviderEditItem(provider);
+      } else {
+        setNotice("");
+        setError(tx("未找到该资源所属的 Provider，无法打开渠道编辑器。"));
+      }
+      return;
+    }
     if (action.navigate) {
       selectView(action.navigate(item));
       return;

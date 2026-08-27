@@ -121,6 +121,68 @@ describe("CrudView provider resource table", () => {
   });
 });
 
+function appDataWithSubscriptionResource(): AppData {
+  const data = emptyAppData();
+  data.providers = [{
+    id: "prv_test",
+    name: "Test Provider",
+    type: "openai",
+    status: "active",
+    healthy: true,
+    priority: 1,
+    created_at: "2026-08-18T00:00:00Z",
+    updated_at: "2026-08-18T00:00:00Z",
+  } as unknown as Provider];
+  data.providerResources = [{
+    id: "rsrc_codex",
+    provider_id: "prv_test",
+    name: "codex-account-1",
+    resource_type: "openai_subscription",
+    status: "active",
+    healthy: true,
+    priority: 1,
+    weight: 100,
+    max_concurrency: 3,
+    created_at: "2026-08-18T00:00:00Z",
+    updated_at: "2026-08-18T00:00:00Z",
+  } as unknown as ProviderResource];
+  return data;
+}
+
+describe("provider resource row actions", () => {
+  it("shows the channel-editor action only for subscription resources", () => {
+    renderResourceTable(appDataWithSubscriptionResource());
+    // Rich subscription editing (quota card, live test, token renewal) lives
+    // in the provider channel editor, so the row must link to it.
+    expect(screen.getByRole("button", { name: "打开渠道编辑" })).toBeTruthy();
+  });
+
+  it("hides the channel-editor action for api_key resources", () => {
+    renderResourceTable(appDataWithResource());
+    expect(screen.queryByRole("button", { name: "打开渠道编辑" })).toBeNull();
+  });
+});
+
+describe("account resource terminology", () => {
+  it("titles the resource modal with the unified account-resource term", () => {
+    render(
+      <EditModal
+        state={{ config: providerResourceConfig() }}
+        api={{ baseURL: "http://localhost", adminToken: "" }}
+        data={appDataWithResource()}
+        currentUser={adminUser}
+        loading={false}
+        onClose={() => {}}
+        onSave={() => {}}
+      />,
+    );
+    // The modal title must use the unified "账号资源" term; "账号集成" is
+    // reserved for the wizard's integration-vs-direct-key credential mode.
+    expect(screen.getByRole("heading", { name: "账号资源" })).toBeTruthy();
+    expect(screen.queryByText("账号集成")).toBeNull();
+  });
+});
+
 import { providerAccountResourceSummary } from "../domain/entities";
 
 describe("providerAccountResourceSummary", () => {

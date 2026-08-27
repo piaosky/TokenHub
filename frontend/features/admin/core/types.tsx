@@ -1112,6 +1112,10 @@ export type ResourceAction<T> = {
   visible?: (item: T, currentUser: AdminUser | null, data: AppData) => boolean;
   href?: (item: T) => string;
   navigate?: (item: T) => ViewKey;
+  // Resolves the Provider whose channel editor should be opened for this row
+  // (rich OAuth/quota editing lives in the provider editor, not the generic
+  // CRUD modal). Returning undefined keeps the action a no-op.
+  providerEditor?: (item: T, data: AppData) => Provider | undefined;
   run?: (ctx: ApiContext, item: T) => Promise<void>;
   modal?: (item: T, data: AppData) => ModalState<any>;
   doneMessage?: (item: T) => string;

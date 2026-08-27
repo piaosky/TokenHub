@@ -49,7 +49,7 @@ test("admin can validate and create a custom Provider", async ({ page }) => {
   // Provider. Verify the guide, dismiss it, and switch back to the channel
   // list before asserting the new Provider row.
   const resourceGuideModal = page.locator("form.modal:not(.provider-modal)");
-  await expect(resourceGuideModal.getByRole("heading", { name: "账号集成" })).toBeVisible();
+  await expect(resourceGuideModal.getByRole("heading", { name: "账号资源" })).toBeVisible();
   await expect(resourceGuideModal.locator('[data-field-key="provider_id"] select option:checked')).toHaveText(/E2E Fake Provider/);
   await expect(resourceGuideModal.locator('[data-field-key="resource_type"] select')).toHaveValue("api_key");
   await expect(page.locator(".status-line.success")).toContainText("Provider 已创建");

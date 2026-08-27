@@ -244,7 +244,6 @@ export const enTranslations: Record<string, string> = {
     "新增": "Create",
     "新增模型": "Create Model",
     "新增 Provider": "Create Provider",
-    "账号集成": "Account Integration",
     "创建 Provider 步骤": "Provider Creation Steps",
     "接入方式": "Access Method",
     "渠道与 API Key": "Provider & API Key",

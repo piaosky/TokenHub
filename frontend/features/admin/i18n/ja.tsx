@@ -244,7 +244,6 @@ export const jaTranslations: Record<string, string> = {
     "新增": "作成",
     "新增模型": "モデル作成",
     "新增 Provider": "Provider 作成",
-    "账号集成": "アカウント連携",
     "创建 Provider 步骤": "Provider 作成ステップ",
     "接入方式": "接続方式",
     "渠道与 API Key": "Provider と API Key",
