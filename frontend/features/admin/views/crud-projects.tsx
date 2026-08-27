@@ -91,7 +91,7 @@ export function CrudView<T>({
     );
   }
 
-  if (config.view === "providers" && data.providers.length === 0 && !loading && !query.trim()) {
+  if (config.view === "providers" && !config.isProviderResourceTable && data.providers.length === 0 && !loading && !query.trim()) {
     return (
       <DataSection title={config.eyebrow}>
         <ModelGovernanceEmptyState
@@ -110,7 +110,7 @@ export function CrudView<T>({
       {config.view === "api-keys" && !isPersonalKeyView ? <APIKeyFlowHint data={data} /> : null}
       {config.view === "routes" ? <RouteStrategyHint data={data} /> : null}
       {isProjectView ? <ProjectTeamFlowHint /> : null}
-      {config.view === "providers" || config.view === "models" ? (
+      {(config.view === "providers" && !config.isProviderResourceTable) || config.view === "models" ? (
         <ModelCategoryTabs
           data={data}
           view={config.view}
@@ -151,7 +151,7 @@ export function CrudView<T>({
       </div>
       <div className={detailPanelOpen ? "resource-detail-layout with-panel" : "resource-detail-layout"}>
         <div className="resource-table-pane">
-          {config.view === "providers" ? (
+          {config.view === "providers" && !config.isProviderResourceTable ? (
             <ProviderChannelTable
               api={api}
               config={config as unknown as ResourceConfig<Provider>}
@@ -384,7 +384,7 @@ export function ProviderChannelTable({
                     <strong>{importedModelCount} {tx("个已引入模型")}</strong>
                     <span title={routeSummary}>{routeSummary}</span>
                     <span title={accountDetail || undefined}>
-                      {row.resources.length || 0} {tx("账号资源")}{accountDetail ? ` · ${accountDetail}` : ""} · P{formatNumber(row.provider.priority)}
+                      {row.resources.length === 0 ? tx("直接 API Key") : `${row.resources.length} ${tx("账号资源")}${accountDetail ? ` · ${accountDetail}` : ""}`} · P{formatNumber(row.provider.priority)}
                     </span>
                     <ProviderProbeLine tone={row.basicSecondaryTone} detail={row.basicSecondaryDetail} />
                   </div>

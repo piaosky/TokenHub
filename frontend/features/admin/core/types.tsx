@@ -962,6 +962,10 @@ export type ResourceConfig<T> = {
   actions?: ResourceAction<T>[];
   toolbarActions?: ToolbarAction[];
   toForm?: (item: T) => Record<string, string>;
+  // Provider-resource tables reuse the "providers" view for routing and access
+  // checks but must not inherit the provider list's category tabs, onboarding
+  // empty state, or the channel-editor edit action.
+  isProviderResourceTable?: boolean;
 };
 
 export type ResourceAction<T> = {

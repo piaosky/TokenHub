@@ -372,7 +372,7 @@ export function ResourceEmptyState<T>({
   query: string;
   onCreate?: () => void;
 }) {
-  const copy = resourceEmptyCopy(config.view, Boolean(query.trim()));
+  const copy = resourceEmptyCopy(config.view, Boolean(query.trim()), Boolean(config.isProviderResourceTable));
   return (
     <div className="resource-empty">
       <div className="resource-empty-icon">
@@ -390,11 +390,17 @@ export function ResourceEmptyState<T>({
   );
 }
 
-export function resourceEmptyCopy(view: ViewKey, filtered: boolean) {
+export function resourceEmptyCopy(view: ViewKey, filtered: boolean, providerResourceTable = false) {
   if (filtered) {
     return {
       title: "没有匹配结果",
       description: "清空搜索或换一个关键词再试。",
+    };
+  }
+  if (providerResourceTable) {
+    return {
+      title: "还没有账号资源",
+      description: "渠道没有资源时使用 Provider 直连 Key，不参与并发和限流钳制；添加资源后路由会自动改用资源凭据。",
     };
   }
   switch (view) {

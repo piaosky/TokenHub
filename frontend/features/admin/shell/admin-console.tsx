@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type LoadedData, loadPlanForView, mergeLoadedData } from "../core/data-loading";
 import { allNavGroupTitles, canAccessView, defaultViewForRole, rememberRecentView, standaloneViewMeta } from "../core/navigation";
 import { clearOAuthLoginResult, clearPendingOAuthBaseURL, clearProviderAccountOAuthResultFromLocation, clearSavedSession, forwardOAuthAuthorizationResponse, hasPendingProviderAccountOAuthResult, isOAuthAuthorizationResponse, readOAuthLoginResult, readPendingOAuthBaseURL, readProviderAccountOAuthResultFromLocation, readSavedSession, savePendingProviderAccountOAuthResult, saveSession } from "../core/session";
@@ -19,6 +19,7 @@ import { downloadReport } from "../resources/governance-config";
 import { adminFetch, adminMutate, importUsersFromCSVContent, isAuthExpiredError, loadRequestLabel, notificationChannelDefaults, permissionPartialLoadMessage, readAdminError, readLoadError, restoreDefaultModelCatalog } from "../resources/payloads";
 import { projectMemberConfig, projectMemberInitialValues } from "../resources/project-key-config";
 import { resourceConfigFor } from "../resources/settings-config";
+import { providerResourceConfig } from "../resources/provider-model-config";
 import { usePagination } from "../shared/pagination";
 import { currentOAuthReturnURL, LoginView, ResetPasswordView } from "../shared/auth";
 import { ConfirmDialog, IssuedKeyModal } from "../shared/ui";
@@ -83,6 +84,17 @@ export function AdminConsole({ defaultBaseURL }: { defaultBaseURL: string }) {
   const api = useMemo(() => ({ baseURL, adminToken }), [baseURL, adminToken]);
   const activeConfig = resourceConfigFor(activeView);
   const activeMeta = activeConfig ?? standaloneViewMeta[activeView] ?? standaloneViewMeta.overview!;
+  const [providerResourceMode, setProviderResourceMode] = useState(false);
+  const providerResourceTable = useMemo(() => providerResourceConfig(), []);
+  // In the Provider view the console can switch between the channel list and
+  // the account-resource table; everything below the switch (table, CRUD
+  // modals, filtering) is driven by crudConfig instead of activeConfig.
+  const crudConfig = activeView === "providers" && providerResourceMode ? providerResourceTable : activeConfig;
+  function toggleProviderResourceMode(next: boolean) {
+    setProviderResourceMode(next);
+    setModelCategoryFilter("all");
+    setQuery("");
+  }
   setActiveLanguage(language);
 
   function changeLanguage(nextLanguage: AppLanguage) {
@@ -99,6 +111,9 @@ export function AdminConsole({ defaultBaseURL }: { defaultBaseURL: string }) {
       setError("");
       setIssuedKey("");
       setModelCategoryFilter(view === "notification-channels" ? "webhook" : "all");
+      // Reset to the channel tab on every view entry so navigation matches
+      // the fresh-reload state instead of preserving a stale resource tab.
+      setProviderResourceMode(false);
     }
     if (view === "routes") setRouteModelQuery(options.routeModelQuery ?? "");
     if (view !== "projects") setProjectWorkspace(null);
@@ -298,11 +313,15 @@ export function AdminConsole({ defaultBaseURL }: { defaultBaseURL: string }) {
     return () => window.removeEventListener("tokenhub-issued-key", onIssuedKey);
   }, []);
 
-  async function load(view: ViewKey = activeView) {
-    if (!adminToken || !currentUser) return;
-    if (!canAccessView(currentUser, view)) return;
+  const dataRef = useRef(data);
+  dataRef.current = data;
+
+  async function load(view: ViewKey = activeView): Promise<AppData | null> {
+    if (!adminToken || !currentUser) return null;
+    if (!canAccessView(currentUser, view)) return null;
     setLoading(true);
     setError("");
+    let merged: AppData | null = null;
     try {
       const plan = loadPlanForView(currentUser, view);
       const requests: Array<{ name: string; request: Promise<Response>; optional?: boolean }> = [];
@@ -431,16 +450,24 @@ export function AdminConsole({ defaultBaseURL }: { defaultBaseURL: string }) {
         }
       }
 
-      setData((current) => mergeLoadedData(current, loaded));
+      merged = mergeLoadedData(dataRef.current, loaded);
+      setData(merged);
+      dataRef.current = merged;
       if (skippedResources.length > 0) {
         setNotice(permissionPartialLoadMessage(skippedResources));
       }
     } catch (err) {
-      if (isAuthExpiredError(err)) return;
+      if (isAuthExpiredError(err)) return null;
       setError(err instanceof Error ? err.message : tx("连接失败"));
+      return null;
     } finally {
       setLoading(false);
     }
+    return merged;
+  }
+
+  function findFreshProvider(known: Set<string>, next: AppData): Provider | undefined {
+    return next.providers.find((provider) => !known.has(provider.id));
   }
 
   async function login(identity: string, password: string) {
@@ -669,7 +696,7 @@ export function AdminConsole({ defaultBaseURL }: { defaultBaseURL: string }) {
   }
 
   function quickCreateAPIKey(values: Record<string, string>, onCreated: () => void) {
-    void createKeyWithCapture(api, values, setIssuedKey, setNotice, load, setLoading, setError, onCreated);
+    void createKeyWithCapture(api, values, setIssuedKey, setNotice, async (view?: ViewKey) => { await load(view); }, setLoading, setError, onCreated);
   }
 
   function openCreateForCurrentView() {
@@ -677,6 +704,10 @@ export function AdminConsole({ defaultBaseURL }: { defaultBaseURL: string }) {
     if (loading) {
       setNotice("");
       setError(tx("数据加载中，请稍后再操作。"));
+      return;
+    }
+    if (activeView === "providers" && providerResourceMode) {
+      setModal({ config: providerResourceTable });
       return;
     }
     switch (resourceCreateTarget(activeConfig.view)) {
@@ -721,11 +752,13 @@ export function AdminConsole({ defaultBaseURL }: { defaultBaseURL: string }) {
     );
   }
 
-  const viewItems = activeConfig?.list(data) ?? [];
-  const categoryItems = filterByModelCategory(activeConfig?.view, viewItems, modelCategoryFilter, data);
+  const viewItems = crudConfig?.list(data) ?? [];
+  const categoryItems = crudConfig?.isProviderResourceTable
+    ? viewItems
+    : filterByModelCategory(crudConfig?.view, viewItems, modelCategoryFilter, data);
   const filteredItems =
-    activeConfig?.view === "api-keys" ? filterAPIKeys(categoryItems as APIKey[], query) : filterRows(categoryItems, query);
-  const crudPagination = usePagination(filteredItems.length, `${activeView}:${modelCategoryFilter}:${query}`);
+    crudConfig?.view === "api-keys" ? filterAPIKeys(categoryItems as APIKey[], query) : filterRows(categoryItems, query);
+  const crudPagination = usePagination(filteredItems.length, `${activeView}:${providerResourceMode ? "resources" : "channels"}:${modelCategoryFilter}:${query}`);
   const pagedItems = useMemo(
     () => filteredItems.slice(crudPagination.startIndex, crudPagination.endIndex),
     [filteredItems, crudPagination.startIndex, crudPagination.endIndex],
@@ -830,7 +863,7 @@ export function AdminConsole({ defaultBaseURL }: { defaultBaseURL: string }) {
           ) : activeView === "usage" ? (
             <UsageView data={data} user={currentUser} />
           ) : activeView === "billing" ? (
-            <BillingView api={api} data={data} user={currentUser} loading={loading} onReload={() => load("billing")} />
+            <BillingView api={api} data={data} user={currentUser} loading={loading} onReload={async () => { await load("billing"); }} />
           ) : activeView === "audit" ? (
             <AuditView api={api} data={data} user={currentUser} />
           ) : activeView === "database-status" ? (
@@ -899,7 +932,7 @@ export function AdminConsole({ defaultBaseURL }: { defaultBaseURL: string }) {
               data={data}
               loading={loading}
               readOnly={!canAccessView(currentUser, "routes")}
-              onReload={() => load("models")}
+              onReload={async () => { await load("models"); }}
               onCreateModel={() => setModal({ config: activeConfig })}
               onOpenProviders={() => selectView("providers")}
               onOpenRoutes={openRoutes}
@@ -921,8 +954,30 @@ export function AdminConsole({ defaultBaseURL }: { defaultBaseURL: string }) {
           ) : activeConfig ? (
             <>
               {activeView === "routing-policies" ? <RoutingPolicySimulator api={api} data={data} /> : null}
+              {activeView === "providers" ? (
+                <div className="provider-editor-tabs provider-table-mode-tabs" role="tablist" aria-label={tx("Provider 渠道")}>
+                  <button
+                    aria-selected={!providerResourceMode}
+                    className={!providerResourceMode ? "active" : ""}
+                    onClick={() => toggleProviderResourceMode(false)}
+                    role="tab"
+                    type="button"
+                  >
+                    {tx("渠道")}
+                  </button>
+                  <button
+                    aria-selected={providerResourceMode}
+                    className={providerResourceMode ? "active" : ""}
+                    onClick={() => toggleProviderResourceMode(true)}
+                    role="tab"
+                    type="button"
+                  >
+                    {tx("账号资源")}
+                  </button>
+                </div>
+              ) : null}
               <CrudView
-              config={activeConfig}
+              config={crudConfig ?? activeConfig}
               data={data}
               api={api}
               user={currentUser}
@@ -942,13 +997,13 @@ export function AdminConsole({ defaultBaseURL }: { defaultBaseURL: string }) {
                   setProjectWorkspace({ mode: "edit", projectID: (item as Project).id });
                   return;
                 }
-                if (activeConfig.view === "providers") {
+                if (activeConfig.view === "providers" && !(crudConfig?.isProviderResourceTable ?? false)) {
                   setProviderEditItem(item as Provider);
                   return;
                 }
-                setModal({ config: activeConfig, item });
+                setModal({ config: crudConfig ?? activeConfig, item });
               }}
-              onDelete={(item) => setConfirmDelete({ config: activeConfig, item })}
+              onDelete={(item) => setConfirmDelete({ config: crudConfig ?? activeConfig, item })}
               onAction={(action, item) => void runResourceAction(action, item, data)}
               onProjectOpen={(project) => setProjectWorkspace({ mode: "view", projectID: project.id })}
               onToolbarAction={(action) => void runToolbarAction(action, filteredItems)}
@@ -995,7 +1050,7 @@ export function AdminConsole({ defaultBaseURL }: { defaultBaseURL: string }) {
           onClose={() => setModal(null)}
           onSave={(values) => {
             if (modal.config.view === "api-keys" && !modal.item) {
-              void createKeyWithCapture(api, values, setIssuedKey, setNotice, load, setLoading, setError, () => setModal(null));
+              void createKeyWithCapture(api, values, setIssuedKey, setNotice, async (view?: ViewKey) => { await load(view); }, setLoading, setError, () => setModal(null));
               return;
             }
             void saveModal(values);
@@ -1015,7 +1070,33 @@ export function AdminConsole({ defaultBaseURL }: { defaultBaseURL: string }) {
           onClose={() => setProviderCreateOpen(false)}
           onSaved={async () => {
             setProviderCreateOpen(false);
-            await load();
+            const knownProviderIDs = new Set(data.providers.map((provider) => provider.id));
+            const reloaded = await load();
+            // After the reload, guide the admin straight to the account-resource
+            // form pre-filled for the newly created Provider so the direct key can
+            // be turned into a scheduled resource in one step. Skip the guide when
+            // the wizard already created a resource for the Provider (the OAuth
+            // account-pool flow saves an openai_subscription resource itself), so
+            // the admin is never prompted to add a second, mismatched key.
+            const fresh = reloaded ? findFreshProvider(knownProviderIDs, reloaded) : undefined;
+            const freshHasResource = fresh && reloaded
+              ? reloaded.providerResources.some((resource) => resource.provider_id === fresh.id)
+              : false;
+            if (fresh && !freshHasResource) {
+              setProviderResourceMode(true);
+              setQuery("");
+              setModelCategoryFilter("all");
+              setModal({
+                config: providerResourceTable,
+                initialValues: {
+                  provider_id: fresh.id,
+                  resource_type: "api_key",
+                  base_url: fresh.base_url ?? "",
+                  status: "active",
+                },
+              });
+              setNotice(tx("Provider 已创建。请填写资源凭据，添加后路由会自动使用该资源调度。"));
+            }
           }}
           setLoading={setLoading}
           setError={setError}
@@ -1062,7 +1143,7 @@ export function AdminConsole({ defaultBaseURL }: { defaultBaseURL: string }) {
           }}
           onCreate={(values) => {
             setIssuedKey("");
-            void createKeyWithCapture(api, values, setIssuedKey, setNotice, load, setLoading, setError, () => {
+            void createKeyWithCapture(api, values, setIssuedKey, setNotice, async (view?: ViewKey) => { await load(view); }, setLoading, setError, () => {
               setApiKeyWizardOpen(false);
               setApiKeyWizardInitialValues({});
             });

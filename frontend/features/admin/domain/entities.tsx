@@ -569,15 +569,15 @@ export function providerRouteSummary(provider: Provider, data: AppData) {
 }
 
 export function providerAccountResourceSummary(provider: Provider, data: AppData) {
-  const resources = data.providerResources.filter((resource) => resource.provider_id === provider.id && resource.resource_type === "openai_subscription");
-  if (resources.length === 0) return <span className="muted-inline">-</span>;
+  const resources = data.providerResources.filter((resource) => resource.provider_id === provider.id);
+  if (resources.length === 0) return <span className="muted-inline">{tx("直接 API Key")}</span>;
   const active = resources.filter((resource) => resource.status === "active" && resource.healthy).length;
   const first = resources[0]?.credential_summary;
   const label = first?.account_email || first?.account_id || resources[0]?.name || "";
   return (
     <div className="model-name-cell">
       <strong>{active}/{resources.length} {tx("启用")}</strong>
-      <span>{label || tx("OpenAI 账号资源")}</span>
+      <span>{label || tx("账号资源")}</span>
     </div>
   );
 }

@@ -44,6 +44,20 @@ test("admin can validate and create a custom Provider", async ({ page }) => {
   await page.getByRole("switch", { name: "引入 e2e-chat-model" }).click();
   await page.locator("form.provider-modal").getByRole("button", { name: "新增 Provider" }).click();
 
+  // Saving a direct API-key Provider switches the console to the
+  // account-resource tab and opens a pre-filled resource modal for the new
+  // Provider. Verify the guide, dismiss it, and switch back to the channel
+  // list before asserting the new Provider row.
+  const resourceGuideModal = page.locator("form.modal:not(.provider-modal)");
+  await expect(resourceGuideModal.getByRole("heading", { name: "账号集成" })).toBeVisible();
+  await expect(resourceGuideModal.locator('[data-field-key="provider_id"] select option:checked')).toHaveText(/E2E Fake Provider/);
+  await expect(resourceGuideModal.locator('[data-field-key="resource_type"] select')).toHaveValue("api_key");
+  await expect(page.locator(".status-line.success")).toContainText("Provider 已创建");
+
+  await resourceGuideModal.getByRole("button", { name: "取消" }).click();
+  await expect(resourceGuideModal).toBeHidden();
+
+  await page.getByRole("tab", { name: "渠道", exact: true }).click();
   await expect(page.getByText("E2E Fake Provider", { exact: true }).first()).toBeVisible();
 });
 

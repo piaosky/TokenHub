@@ -321,6 +321,12 @@
   box-shadow: var(--shadow-sm);
 }
 
+.provider-table-mode-tabs {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  max-width: 320px;
+  margin: 0 0 14px;
+}
+
 .compact-empty {
   padding: 10px 4px;
   font-size: 12px;

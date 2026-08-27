@@ -70,7 +70,7 @@ export function providerConfig(): ResourceConfig<Provider> {
 
 export function providerResourceFieldConfigs(provider?: Provider): FieldConfig[] {
   return [
-    { key: "provider_id", label: "Provider", type: "select", optionsFromData: providerSelectOptions, required: true, readOnlyOnEdit: Boolean(provider) },
+    { key: "provider_id", label: "Provider", type: "select", optionsFromData: providerSelectOptions, required: true, readOnlyOnEdit: Boolean(provider), help: "多管理员同时创建 Provider 时，资源表单可能需要手动确认 Provider 选择。" },
     { key: "name", label: "名称", required: true },
     { key: "resource_type", label: "账号类型", type: "select", options: ["openai_subscription", "api_key"], required: true },
     { key: "auth_type", label: "认证方式", type: "select", options: ["oauth", "personal_access_token", "api_key"], visible: openAIAccountFieldVisible },
@@ -88,7 +88,7 @@ export function providerResourceFieldConfigs(provider?: Provider): FieldConfig[]
     { key: "environment", label: "环境", placeholder: "prod" },
     { key: "priority", label: "优先级", type: "number" },
     { key: "weight", label: "权重", type: "number" },
-    { key: "rate_limit_rpm", label: "RPM 限制", type: "number" },
+    { key: "rate_limit_rpm", label: "RPM 限制", type: "number", help: "保存为全量覆盖：清空调度字段（RPM/TPM/最大并发）后保存会把对应字段重置为 0。" },
     { key: "token_limit_tpm", label: "TPM 限制", type: "number" },
     { key: "max_concurrency", label: "最大并发", type: "number" },
     {
@@ -137,6 +137,7 @@ export function providerResourceConfig(provider?: Provider): ResourceConfig<Prov
       },
     ],
     toForm: (item) => providerResourceToForm(item, provider?.options),
+    isProviderResourceTable: true,
   };
 }
 
