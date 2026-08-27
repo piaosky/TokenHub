@@ -116,7 +116,9 @@ try {
       TOKENHUB_ADMIN_TOKEN: "e2e_admin_token_0000000000000000",
       TOKENHUB_BOOTSTRAP_ADMIN_PASSWORD: process.env.TOKENHUB_E2E_ADMIN_PASSWORD ?? e2eDefaults.adminPassword,
       TOKENHUB_SECRET_KEY: "e2e_secret_key_00000000000000000",
-      TOKENHUB_DATABASE_URL: `sqlite://${path.join(temporaryDirectory, "tokenhub.db")}`,
+      // Windows drive letters (C:\...) break url.Parse's authority handling,
+      // so use the opaque "sqlite:<path>" form there; Unix keeps sqlite://.
+      TOKENHUB_DATABASE_URL: `${process.platform === "win32" ? "sqlite:" : "sqlite://"}${path.join(temporaryDirectory, "tokenhub.db")}`,
       TOKENHUB_SQLITE_BACKUP_DIR: path.join(temporaryDirectory, "backups"),
       TOKENHUB_IMAGE_STORAGE_DIR: path.join(temporaryDirectory, "images"),
       TOKENHUB_MODEL_CATALOG_FILE: path.join(repositoryDirectory, "data/model-catalog.yaml"),
@@ -129,7 +131,13 @@ try {
   });
   await waitForURL("Go backend", `${backendURL}/healthz`);
 
-  start("Next.js frontend", "npm", ["run", "dev", "--", "--hostname", "127.0.0.1", "--port", String(frontendPort)], {
+  // Node refuses to spawn .cmd/.bat shims without a shell (CVE-2024-27980
+  // hardening), so route npm through cmd.exe on Windows.
+  const npmCommand = process.platform === "win32" ? process.env.ComSpec : "npm";
+  const npmArgs = process.platform === "win32"
+    ? ["/d", "/s", "/c", `npm run dev -- --hostname 127.0.0.1 --port ${frontendPort}`]
+    : ["run", "dev", "--", "--hostname", "127.0.0.1", "--port", String(frontendPort)];
+  start("Next.js frontend", npmCommand, npmArgs, {
     cwd: frontendDirectory,
     env: {
       ...sharedEnvironment,
