@@ -60,7 +60,24 @@ func (s *Server) serveAdminResourceCollectionGet(w http.ResponseWriter, _ *http.
 	if kind == "alert-rules" {
 		s.ensureDefaultAlertRules()
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": s.filterResourcesForUser(user, kind, s.store.ListResources(kind))})
+	items := s.filterResourcesForUser(user, kind, s.store.ListResources(kind))
+	if kind == "quota-policies" {
+		items = s.attachQuotaPolicyUsage(items)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": redactAdminResourcesForResponse(kind, items)})
+}
+
+func (s *Server) attachQuotaPolicyUsage(items []AdminResource) []AdminResource {
+	for index := range items {
+		scope := firstStringField(items[index].Fields, "scope", "scope_type")
+		scopeID := firstStringField(items[index].Fields, "scope_id")
+		usage, supported, err := s.store.GetQuotaPolicyUsage(scope, scopeID)
+		if err != nil || !supported {
+			continue
+		}
+		items[index].CurrentUsage = &usage
+	}
+	return items
 }
 
 func (s *Server) serveAdminResourceCollectionPost(w http.ResponseWriter, r *http.Request, user AdminUser, kind string) {
@@ -77,6 +94,10 @@ func (s *Server) serveAdminResourceCollectionPost(w http.ResponseWriter, r *http
 		writeError(w, r, NewHTTPError(400, "invalid_resource", "name is required"))
 		return
 	}
+	req.Fields = preserveAdminResourceSecrets(kind, nil, req.Fields)
+	if kind == "settings" {
+		req.Fields = normalizeProviderProxySettingsFields(req.Fields)
+	}
 	if err := s.validateScopedResourceMutation(user, kind, "", req); err != nil {
 		writeError(w, r, err)
 		return
@@ -85,6 +106,18 @@ func (s *Server) serveAdminResourceCollectionPost(w http.ResponseWriter, r *http
 		s.syntheticDNSSetting.Lock()
 		defer s.syntheticDNSSetting.Unlock()
 		if err := validateProviderSyntheticDNSSettings(req); err != nil {
+			writeError(w, r, err)
+			return
+		}
+		if err := validateProviderProxySettings(req, s.store); err != nil {
+			writeError(w, r, err)
+			return
+		}
+	}
+	if kind == "settings" {
+		var err error
+		req.Fields, err = protectAdminResourceSecretsForStorage(s.store, kind, req.Fields)
+		if err != nil {
 			writeError(w, r, err)
 			return
 		}
@@ -107,9 +140,10 @@ func (s *Server) serveAdminResourceCollectionPost(w http.ResponseWriter, r *http
 	}
 	if kind == "settings" && resource.ID == gatewaySettingsID {
 		s.syntheticDNSPolicy.applySetting(&resource)
+		s.providerProxyPolicy.applySetting(&resource)
 	}
 	s.recordAdminAudit(r, user, "create", kind, resource.ID, "", resource)
-	writeJSON(w, http.StatusCreated, resource)
+	writeJSON(w, http.StatusCreated, redactAdminResourceForResponse(kind, resource))
 }
 
 func (s *Server) serveAdminResourcePatch(w http.ResponseWriter, r *http.Request, user AdminUser, kind string, resourceID string) {
@@ -126,6 +160,17 @@ func (s *Server) serveAdminResourcePatch(w http.ResponseWriter, r *http.Request,
 		writeError(w, r, err)
 		return
 	}
+	if req.Fields != nil && len(sensitiveAdminResourceFields[kind]) > 0 {
+		existing, err := s.findResource(kind, resourceID)
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		req.Fields = preserveAdminResourceSecrets(kind, existing.Fields, req.Fields)
+	}
+	if kind == "settings" {
+		req.Fields = normalizeProviderProxySettingsFields(req.Fields)
+	}
 	if err := s.validateScopedResourceMutation(user, kind, resourceID, req); err != nil {
 		writeError(w, r, err)
 		return
@@ -133,6 +178,18 @@ func (s *Server) serveAdminResourcePatch(w http.ResponseWriter, r *http.Request,
 	if kind == "settings" && resourceID == gatewaySettingsID {
 		req.ID = resourceID
 		if err := validateProviderSyntheticDNSSettings(req); err != nil {
+			writeError(w, r, err)
+			return
+		}
+		if err := validateProviderProxySettings(req, s.store); err != nil {
+			writeError(w, r, err)
+			return
+		}
+	}
+	if kind == "settings" {
+		var err error
+		req.Fields, err = protectAdminResourceSecretsForStorage(s.store, kind, req.Fields)
+		if err != nil {
 			writeError(w, r, err)
 			return
 		}
@@ -149,9 +206,10 @@ func (s *Server) serveAdminResourcePatch(w http.ResponseWriter, r *http.Request,
 	}
 	if kind == "settings" && resourceID == gatewaySettingsID {
 		s.syntheticDNSPolicy.applySetting(&resource)
+		s.providerProxyPolicy.applySetting(&resource)
 	}
 	s.recordAdminAudit(r, user, "update", kind, resourceID, "", resource)
-	writeJSON(w, http.StatusOK, resource)
+	writeJSON(w, http.StatusOK, redactAdminResourceForResponse(kind, resource))
 }
 
 func (s *Server) serveAdminResourceDelete(w http.ResponseWriter, r *http.Request, user AdminUser, kind string, resourceID string) {
@@ -178,6 +236,7 @@ func (s *Server) serveAdminResourceDelete(w http.ResponseWriter, r *http.Request
 	}
 	if kind == "settings" && resourceID == gatewaySettingsID {
 		s.syntheticDNSPolicy.applySetting(nil)
+		s.providerProxyPolicy.applySetting(nil)
 	}
 	s.recordAdminAudit(r, user, "delete", kind, resourceID, "", nil)
 	w.WriteHeader(http.StatusNoContent)

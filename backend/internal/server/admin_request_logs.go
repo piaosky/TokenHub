@@ -77,6 +77,20 @@ func (s *Server) requestLogQueryForUser(user AdminUser, r *http.Request) (Reques
 	if query.Status != "all" && query.Status != "ok" && query.Status != "error" {
 		return RequestLogQuery{}, NewHTTPError(http.StatusBadRequest, "invalid_request", "status must be all, ok, or error")
 	}
+	apiKeyID := strings.TrimSpace(r.URL.Query().Get("api_key_id"))
+	if apiKeyID != "" {
+		key, err := s.findAPIKey(apiKeyID)
+		if err != nil {
+			return RequestLogQuery{}, err
+		}
+		if !s.canAccessAPIKey(user, key) {
+			return RequestLogQuery{}, NewHTTPError(http.StatusForbidden, "api_key_forbidden", "API key is not available for this user")
+		}
+		query.Global = false
+		query.ProjectIDs = nil
+		query.APIKeyIDs = []string{apiKeyID}
+		return query, nil
+	}
 	if query.Global {
 		return query, nil
 	}

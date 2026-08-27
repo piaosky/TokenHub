@@ -11,8 +11,11 @@ import { providerAnthropicAuthType } from "../domain/provider-custom-upstream";
 import { initialModelRoutes } from "../domain/provider-model-selection";
 import { modelMetadataPayload } from "../domain/model-display-name";
 import { defaultDisplayName } from "../domain/form-defaults";
+import { configuredPriceEntered } from "../domain/configured-pricing";
 import { providerReasoningOptions, providerReasoningOverrideFormValues } from "../domain/provider-reasoning";
+import { providerEgressTestPayload } from "../domain/provider-egress";
 import { providerHeadersFormValue, providerHeadersPayload } from "../domain/provider-headers";
+import { modelPricingPeriodsInvalidPeriodError, modelPricingPeriodsJSONError, modelPricingPeriodsObjectArrayError, parseModelPricingPeriods } from "../domain/model-pricing-periods";
 import { activeLanguage, tx } from "../i18n/runtime";
 import { handleApprovalOrJSON } from "./governance-config";
 import { projectQuotaFields, type ProjectQuotaValues } from "../domain/project-quota";
@@ -195,20 +198,50 @@ export function modelPayload(values: Record<string, string>, existingMetadata?: 
       context_window: values.context_window,
       input_price_usd_per_1m: values.input_price_usd_per_1m,
       cache_read_price_usd_per_1m: values.cache_read_price_usd_per_1m,
+      cache_write_price_usd_per_1m: values.cache_write_price_usd_per_1m,
+      cache_write_5m_price_usd_per_1m: values.cache_write_5m_price_usd_per_1m,
+      cache_write_1h_price_usd_per_1m: values.cache_write_1h_price_usd_per_1m,
       output_price_usd_per_1m: values.output_price_usd_per_1m,
       embedding_price_usd_per_1m: values.embedding_price_usd_per_1m,
       status: values.status,
     },
-    ["context_window", "input_price_usd_per_1m", "cache_read_price_usd_per_1m", "output_price_usd_per_1m", "embedding_price_usd_per_1m"],
+    [
+      "context_window",
+      "input_price_usd_per_1m",
+      "cache_read_price_usd_per_1m",
+      "cache_write_price_usd_per_1m",
+      "cache_write_5m_price_usd_per_1m",
+      "cache_write_1h_price_usd_per_1m",
+      "output_price_usd_per_1m",
+      "embedding_price_usd_per_1m",
+    ],
   );
   if (values.modality === "embedding") {
     payload.cache_read_price_usd_per_1m = 0;
+    payload.cache_write_price_usd_per_1m = 0;
+    payload.cache_write_price_configured = false;
+    payload.cache_write_5m_price_usd_per_1m = 0;
+    payload.cache_write_5m_price_configured = false;
+    payload.cache_write_1h_price_usd_per_1m = 0;
+    payload.cache_write_1h_price_configured = false;
+  } else {
+    payload.cache_write_price_configured = configuredPriceEntered(values.cache_write_price_usd_per_1m);
+    payload.cache_write_5m_price_configured = configuredPriceEntered(values.cache_write_5m_price_usd_per_1m);
+    payload.cache_write_1h_price_configured = configuredPriceEntered(values.cache_write_1h_price_usd_per_1m);
   }
   payload.category = values.category || inferModelCategoryText(values.name || values.family || "");
   payload.capabilities = splitList(values.capabilities);
   payload.supported_parameters = splitList(values.supported_parameters);
   payload.input_modalities = splitList(values.input_modalities);
   payload.output_modalities = splitList(values.output_modalities);
+  try {
+    payload.pricing_periods = parseModelPricingPeriods(values.pricing_periods);
+  } catch (err) {
+    if (err instanceof Error && err.message === modelPricingPeriodsJSONError) throw new Error(tx("分时价格配置必须是 JSON 数组"));
+    if (err instanceof Error && err.message === modelPricingPeriodsObjectArrayError) throw new Error(tx("分时价格配置必须是 JSON 对象数组"));
+    if (err instanceof Error && err.message === modelPricingPeriodsInvalidPeriodError) throw new Error(tx("分时价格配置包含无效时间、时区或生效日期"));
+    throw err;
+  }
   Object.assign(payload, modelMetadataPayload(existingMetadata, values.display_name ?? ""));
   const routes = initialModelRoutes(values.initial_provider_models);
   if (routes.length > 0) payload.routes = routes;
@@ -552,10 +585,19 @@ export function notificationChannelPayload(values: Record<string, string>, exist
   const whatsappAccessToken = values.access_token || stringifyValue(existing?.fields?.access_token || existing?.fields?.whatsapp_access_token || existing?.fields?.secret);
   let fields: Record<string, unknown>;
   if (type === "email") {
+    // "auto" is the legacy/opportunistic STARTTLS mode: the field is left unset
+    // so the backend keeps the previous behavior. "starttls" persists an
+    // explicit fail-closed mode, and "ssl" persists direct TLS. New channels
+    // default to "starttls" (explicit, safe) via notificationChannelDefaults.
+    let smtpEncryption: string | undefined;
+    if (values.smtp_encryption && values.smtp_encryption !== "auto") {
+      smtpEncryption = values.smtp_encryption;
+    }
     fields = {
       type,
       smtp_host: values.smtp_host,
       smtp_port: numberOr(values.smtp_port, 587),
+      ...(smtpEncryption === undefined ? {} : { smtp_encryption: smtpEncryption }),
       smtp_username: values.smtp_username,
       smtp_password: smtpPassword,
       smtp_from: values.smtp_from,
@@ -609,6 +651,7 @@ export function notificationChannelDefaults(type: string) {
     whatsapp_api_version: "v20.0",
     smtp_host: "smtp.example.com",
     smtp_port: "587",
+    smtp_encryption: "starttls",
     smtp_username: "tokenhub@example.com",
     smtp_password: "",
     smtp_from: "tokenhub@example.com",
@@ -718,6 +761,18 @@ export async function readAdminError(resp: Response, fallback: string) {
 
 function localizedAdminErrorCode(code?: string) {
   switch (code) {
+    case "provider_models_authentication_failed":
+      return tx("上游拒绝了 Provider 凭据，请检查 API Key 或认证配置。");
+    case "provider_models_rate_limited":
+      return tx("上游模型目录请求过于频繁，请稍后重试。");
+    case "provider_models_upstream_error":
+      return tx("上游模型目录加载失败，请检查 Provider 连接配置后重试。");
+    case "provider_models_request_failed":
+      return tx("无法连接上游模型目录，请检查 Provider 地址和网络配置后重试。");
+    case "provider_models_invalid_response":
+      return tx("上游模型目录返回了无法识别的数据，请检查 Provider 兼容性。");
+    case "provider_models_empty":
+      return tx("上游模型目录未返回任何模型，请检查 Provider 配置或稍后重试。");
     case "provider_synthetic_dns_cidrs_required":
       return tx("开启时至少填写一个 Synthetic DNS CIDR。");
     case "provider_synthetic_dns_cidrs_invalid":
@@ -745,6 +800,15 @@ export async function adminMutate(ctx: ApiContext, path: string, method: "POST" 
       window.dispatchEvent(new CustomEvent("tokenhub-issued-key", { detail: `已提交审批：${data.approval?.id ?? ""}` }));
     }
   }
+}
+
+export async function testProviderEgress(ctx: ApiContext, providerID: string, values: Record<string, string>) {
+  const resp = await adminFetch(ctx, "/api/admin/provider-egress/test", {
+    method: "POST",
+    body: JSON.stringify(providerEgressTestPayload(providerID, values)),
+  });
+  if (!resp.ok) throw new Error(await readAdminError(resp, tx("代理连接测试失败")));
+  return await resp.json() as { ok: boolean; latency_ms?: number; target_host?: string };
 }
 
 export async function testProviderAvailability(ctx: ApiContext, provider: { id: string }) {
@@ -861,7 +925,6 @@ export function resourceKindLabel(kind: string) {
     reports: "导出报表",
     "notification-channels": "通知渠道",
     monitors: "健康检测",
-    proxies: "代理出口",
     announcements: "公告通知",
     "security-policies": "安全策略",
   };

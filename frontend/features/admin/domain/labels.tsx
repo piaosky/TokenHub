@@ -78,6 +78,8 @@ export function dataScopeLabel(scope: string) {
     global: "全局",
     team: "团队",
     project: "项目",
+    user: "用户",
+    api_key: "API Key",
     self: "本人",
     all: "所有项目",
     include: "仅指定项目",
@@ -214,6 +216,7 @@ export function fieldValueLabel(fieldKey: string, value: unknown): string {
   }
   if (normalizedKey === "schedule" || normalizedKey === "period") return enumValueLabel(text);
   if (normalizedKey === "enforcement") return budgetEnforcementLabel(text);
+  if (normalizedKey === "input_modalities" || normalizedKey === "output_modalities") return enumValueLabel(text);
   if (normalizedKey === "type" || normalizedKey === "notify_mode" || normalizedKey === "protocol" || normalizedKey === "target_type" || normalizedKey === "resource_type" || normalizedKey === "modality") {
     return enumValueLabel(text);
   }

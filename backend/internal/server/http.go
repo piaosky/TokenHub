@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/x509"
 	"fmt"
 	"log"
 	"math"
@@ -12,50 +13,83 @@ import (
 	"sync"
 	"time"
 
+	"tokenhub/backend/internal/admin"
+	"tokenhub/backend/internal/billing"
+	billingadapters "tokenhub/backend/internal/billing/adapters"
 	"tokenhub/backend/internal/guardrails"
 )
 
 type Server struct {
-	store               Store
-	adapterRegistry     *AdapterRegistry
-	integrations        *IntegrationService
-	codexSubscription   *CodexSubscriptionAdapter
-	providerCatalog     *providerCatalogService
-	billing             *BillingService
-	reconciliation      *ReconciliationService
-	credentialRefresh   *ProviderCredentialRefreshService
-	payloadRetention    *requestPayloadRetentionService
-	mux                 *http.ServeMux
-	config              Config
-	metrics             *GatewayMetrics
-	traceEmitter        TraceEmitter
-	imageStorageDir     string
-	imageRunner         func(context.Context, RouteSelection, ImageJob) ([]byte, string, Usage, error)
-	imageContext        context.Context
-	imageCancel         context.CancelFunc
-	imageQueue          chan imageJobWork
-	imageWorkerStart    sync.Once
-	imageWorkerStop     sync.Once
-	imageWorkerGroup    sync.WaitGroup
-	imageAccountMu      sync.Mutex
-	imageAccountSlots   map[string]chan struct{}
-	responseContext     context.Context
-	responseCancel      context.CancelFunc
-	responseWorkerStart sync.Once
-	responseWorkerStop  sync.Once
-	responseWorkerGroup sync.WaitGroup
-	responseInstanceID  string
-	versions            *versionService
-	guardrailEngine     *guardrails.Engine
-	upstreamClient      *http.Client
-	syntheticDNSPolicy  *providerSyntheticDNSPolicy
-	syntheticDNSSetting sync.Mutex
+	store                   Store
+	adapterRegistry         *AdapterRegistry
+	integrations            *IntegrationService
+	codexSubscription       *CodexSubscriptionAdapter
+	providerCatalog         *providerCatalogService
+	billing                 *billing.Service
+	billingAdmin            *admin.BillingHandler
+	billingAvailable        bool
+	reconciliation          *ReconciliationService
+	credentialRefresh       *ProviderCredentialRefreshService
+	payloadRetention        *requestPayloadRetentionService
+	mux                     *http.ServeMux
+	publicGatewayOperations map[gatewayOperation]bool
+	config                  Config
+	metrics                 *GatewayMetrics
+	traceEmitter            TraceEmitter
+	imageStorageDir         string
+	imageRunner             func(context.Context, RouteSelection, ImageJob) ([]byte, string, Usage, error)
+	imageContext            context.Context
+	imageCancel             context.CancelFunc
+	imageQueue              chan imageJobWork
+	imageWorkerStart        sync.Once
+	imageWorkerStop         sync.Once
+	imageWorkerGroup        sync.WaitGroup
+	imageAccountMu          sync.Mutex
+	imageAccountSlots       map[string]chan struct{}
+	responseContext         context.Context
+	responseCancel          context.CancelFunc
+	responseWorkerStart     sync.Once
+	responseWorkerStop      sync.Once
+	responseWorkerGroup     sync.WaitGroup
+	responseInstanceID      string
+	stopHeartbeat           func()
+	versions                *versionService
+	guardrailEngine         *guardrails.Engine
+	upstreamClient          *http.Client
+	syntheticDNSPolicy      *providerSyntheticDNSPolicy
+	providerProxyPolicy     *providerProxyPolicy
+	syntheticDNSSetting     sync.Mutex
+	// smtpRootCAs is a test seam for implicit-TLS SMTP delivery. When nil the
+	// production dial validates the server certificate against the platform
+	// roots; tests inject the in-process fake server's certificate here.
+	smtpRootCAs *x509.CertPool
 }
 
 func New(store Store) *Server {
 	return NewWithConfig(store, Config{AdminToken: "dev_admin_token"})
 }
+
 func NewWithConfig(store Store, config Config) *Server {
+	return newWithConfig(store, config, billingDependenciesFromStore(store))
+}
+
+// BillingDependencies are composition-only billing capabilities. They allow a
+// Store decorator to preserve billing behavior without widening Store itself.
+type BillingDependencies struct {
+	Repository           billing.Repository
+	ReconciliationReader ReconciliationBillingReader
+}
+
+// NewWithConfigAndBillingDependencies constructs a server with explicitly
+// supplied billing dependencies. It is intended for Store decorators that do
+// not expose the private composition hooks implemented by GormStore.
+func NewWithConfigAndBillingDependencies(store Store, config Config, dependencies BillingDependencies) *Server {
+	return newWithConfig(store, config, dependencies)
+}
+
+func newWithConfig(store Store, config Config, billingDependencies BillingDependencies) *Server {
+	billingAvailable := billingDependencies.Repository != nil && billingDependencies.ReconciliationReader != nil
+	billingDependencies = normalizeBillingDependencies(billingDependencies)
 	if strings.TrimSpace(config.ImageStorageDir) == "" {
 		config.ImageStorageDir = defaultImageStorageDir()
 	}
@@ -98,7 +132,17 @@ func NewWithConfig(store Store, config Config) *Server {
 	imageContext, imageCancel := context.WithCancel(context.Background())
 	responseContext, responseCancel := context.WithCancel(context.Background())
 	syntheticDNSPolicy := newProviderSyntheticDNSPolicy(store)
-	client, streamClient, streamIdleTimeout := newUpstreamClients(config, syntheticDNSPolicy)
+	providerProxyPolicy := newProviderProxyPolicy(store)
+	client, streamClient, streamIdleTimeout := newUpstreamClientsWithPolicies(config, syntheticDNSPolicy, providerProxyPolicy)
+	catalogClient := &http.Client{
+		Transport:     client.Transport,
+		CheckRedirect: strictProviderUpstreamRedirect,
+		Timeout:       providerCatalogUpstreamTimeout,
+	}
+	if gormStore, ok := store.(*GormStore); ok {
+		gormStore.providerUpstreamClient = client
+		gormStore.providerProxyPolicy = providerProxyPolicy
+	}
 	allowedProviderUpstreams := allowedProviderUpstreamCIDRs()
 	openai := OpenAICompatibleAdapter{Client: client, StreamClient: streamClient, StreamIdleTimeout: streamIdleTimeout}
 	kronk := KronkAdapter{OpenAICompatibleAdapter: openai}
@@ -110,7 +154,7 @@ func NewWithConfig(store Store, config Config) *Server {
 			// credential-bearing responses/compact/probe/image calls into
 			// the internal network. No Client.Timeout: streaming stays
 			// bounded by StreamIdleTimeout, exactly as before.
-			Transport:     guardProviderUpstreamRequests(rotatingProviderUpstreamTransport(allowedProviderUpstreams, syntheticDNSPolicy, nil), allowedProviderUpstreams),
+			Transport:     rotatingProviderUpstreamTransport(allowedProviderUpstreams, syntheticDNSPolicy, providerProxyPolicy, nil),
 			CheckRedirect: strictProviderUpstreamRedirect,
 		},
 		StreamIdleTimeout:  streamIdleTimeout,
@@ -141,39 +185,60 @@ func NewWithConfig(store Store, config Config) *Server {
 		registry.Register(adapterType, adapters[adapterType], AdapterCapabilityChat, AdapterCapabilityChatStream, AdapterCapabilityResponses, AdapterCapabilityResponseStream, AdapterCapabilityEmbeddings, AdapterCapabilityProbe)
 	}
 	s := &Server{
-		store:              store,
-		adapterRegistry:    registry,
-		integrations:       NewIntegrationService(store, registry, client),
-		codexSubscription:  codexSubscription,
-		providerCatalog:    newProviderCatalogService(store, config.ProviderCatalogFile),
-		billing:            newBillingService(store),
-		reconciliation:     newReconciliationService(store),
-		credentialRefresh:  newProviderCredentialRefreshService(store),
-		payloadRetention:   newRequestPayloadRetentionService(store),
-		mux:                http.NewServeMux(),
-		config:             config,
-		imageStorageDir:    config.ImageStorageDir,
-		imageContext:       imageContext,
-		imageCancel:        imageCancel,
-		imageQueue:         make(chan imageJobWork, config.ImageQueueCapacity),
-		imageAccountSlots:  make(map[string]chan struct{}),
-		responseContext:    responseContext,
-		responseCancel:     responseCancel,
-		responseInstanceID: NewID("response-worker"),
-		versions:           newVersionService(config),
+		store:                   store,
+		adapterRegistry:         registry,
+		integrations:            NewIntegrationService(store, registry, client),
+		codexSubscription:       codexSubscription,
+		providerCatalog:         newProviderCatalogService(store, config.ProviderCatalogFile, catalogClient),
+		billing:                 billing.NewService(billingDependencies.Repository, billingadapters.NewRegistry(&http.Client{Timeout: 30 * time.Second})),
+		billingAvailable:        billingAvailable,
+		reconciliation:          newReconciliationService(store, billingDependencies.ReconciliationReader),
+		credentialRefresh:       newProviderCredentialRefreshService(store),
+		payloadRetention:        newRequestPayloadRetentionService(store),
+		mux:                     http.NewServeMux(),
+		publicGatewayOperations: make(map[gatewayOperation]bool),
+		config:                  config,
+		imageStorageDir:         config.ImageStorageDir,
+		imageContext:            imageContext,
+		imageCancel:             imageCancel,
+		imageQueue:              make(chan imageJobWork, config.ImageQueueCapacity),
+		imageAccountSlots:       make(map[string]chan struct{}),
+		responseContext:         responseContext,
+		responseCancel:          responseCancel,
+		responseInstanceID:      NewID("response-worker"),
+		versions:                newVersionService(config),
 		guardrailEngine: guardrails.NewEngine(guardrails.NewQwenDetector(guardrails.QwenDetectorConfig{
 			URL:     config.GuardrailModelURL,
 			APIKey:  config.GuardrailModelAPIKey,
 			Model:   config.GuardrailModelName,
 			Timeout: time.Duration(config.GuardrailModelTimeoutSeconds) * time.Second,
 		})),
-		upstreamClient:     client,
-		syntheticDNSPolicy: syntheticDNSPolicy,
+		upstreamClient:      client,
+		syntheticDNSPolicy:  syntheticDNSPolicy,
+		providerProxyPolicy: providerProxyPolicy,
 	}
+	s.billingAdmin = admin.NewBillingHandler(billingDependencies.Repository, s.billing, admin.BillingTransport{
+		DecodeJSON:         s.decodeJSON,
+		DecodeJSONOptional: s.decodeJSONOptional,
+		IsPayloadTooLarge:  isPayloadTooLarge,
+		NewError: func(status int, code, message string) error {
+			return NewHTTPError(status, code, message)
+		},
+		MapError:   func(err error) error { return billingHTTPError(err) },
+		WriteJSON:  writeJSON,
+		WriteError: writeError,
+		Audit: func(r *http.Request, actor admin.BillingActor, event admin.BillingAudit) {
+			s.recordAdminAuditWithStatus(r, AdminUser{ID: actor.ID, Name: actor.Name, Role: actor.Role},
+				event.Action, "billing_connector", event.ResourceID, event.Status, event.Message, event.Before, event.After)
+		},
+	})
 	if jobs, err := store.FailUnfinishedImageJobs("image_worker_restarted", "Image generation stopped because the server restarted"); err != nil {
 		log.Printf("[tokenhub] failed to mark unfinished image jobs after startup: %v", err)
 	} else if len(jobs) > 0 {
 		log.Printf("[tokenhub] marked %d unfinished image jobs as failed after startup", len(jobs))
+	}
+	if gormStore, ok := store.(*GormStore); ok {
+		s.stopHeartbeat = gormStore.StartInstanceHeartbeat(config.AppVersion)
 	}
 	backfillProviderModelsFromRoutes(store)
 	backfillExternalModelRolesFromRoutes(store)
@@ -217,6 +282,21 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if err := s.store.Ping(ctx); err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"status": "unavailable", "service": "tokenhub-backend"})
 		return
+	}
+	// Readiness reflects the database evolution state: a dirty or unverifiable
+	// migration ledger and incomplete blocking backfills keep the instance out
+	// of rotation; pending online backfills do not.
+	if evolution, ok := s.store.(interface {
+		DatabaseEvolutionStatus(ctx context.Context) DatabaseEvolutionStatus
+	}); ok {
+		if state := evolution.DatabaseEvolutionStatus(ctx); !state.Ready {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+				"status":  "unavailable",
+				"service": "tokenhub-backend",
+				"reason":  state.Reason,
+			})
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "service": "tokenhub-backend"})
 }

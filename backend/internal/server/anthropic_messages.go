@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -750,13 +751,12 @@ func anySlice(value any) ([]any, bool) {
 }
 
 func anthropicUsageObject(usage Usage) map[string]any {
-	promptTokens := maxInt64(usage.PromptTokens, 0)
-	cachedInputTokens := minInt64(maxInt64(usage.CachedInputTokens, 0), promptTokens)
-	cacheWriteInputTokens := minInt64(maxInt64(usage.CacheWriteInputTokens, 0), promptTokens-cachedInputTokens)
+	usage.PromptTokens = maxInt64(usage.PromptTokens, 0)
+	usage = clampBillableInputTokens(usage)
 	return map[string]any{
-		"input_tokens":                promptTokens - cachedInputTokens - cacheWriteInputTokens,
-		"cache_creation_input_tokens": cacheWriteInputTokens,
-		"cache_read_input_tokens":     cachedInputTokens,
+		"input_tokens":                usage.PromptTokens - usage.CachedInputTokens - usage.CacheWriteInputTokens,
+		"cache_creation_input_tokens": usage.CacheWriteInputTokens,
+		"cache_read_input_tokens":     usage.CachedInputTokens,
 		"output_tokens":               usage.CompletionTokens,
 	}
 }
@@ -904,6 +904,8 @@ func (s *Server) handleAnthropicMessagesStream(
 		s.store.MarkProviderResourceUsed(routeResourceID(route))
 	}
 	routed.Call.StreamOutputCommitted = tracker.WroteData()
+	routed.Call.FirstByteAt = tracker.firstByteTime(err == nil)
+	routed.Call.StreamFailed = err != nil && tracker.Wrote()
 	s.finishRoutedCall(r, GatewayCallCompletion{
 		Call:            routed.Call,
 		Route:           route,
@@ -917,7 +919,12 @@ func (s *Server) handleAnthropicMessagesStream(
 	})
 	if err != nil {
 		if tracker.Wrote() {
-			_ = writeAnthropicStreamError(tracker, err)
+			// A native stream that already forwarded the upstream's terminal
+			// error frame must not append a second one.
+			var forwarded *anthropicErrorFrameForwarded
+			if !errors.As(err, &forwarded) {
+				_ = writeAnthropicStreamError(tracker, err)
+			}
 		} else {
 			// Nothing reached the client, so onFirstWrite never ran. Emit routing
 			// headers alongside the JSON error so callers can still see the attempts.
@@ -1023,5 +1030,12 @@ func writeAnthropicStreamError(writer io.Writer, err error) error {
 		return marshalErr
 	}
 	_, writeErr := fmt.Fprintf(writer, "event: error\ndata: %s\n\n", payload)
+	if writeErr == nil {
+		// Match the streaming handlers: a terminal error frame must reach the
+		// client promptly, not wait for the connection to close.
+		if flusher, ok := writer.(http.Flusher); ok {
+			flusher.Flush()
+		}
+	}
 	return writeErr
 }

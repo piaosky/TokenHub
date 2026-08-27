@@ -8,12 +8,15 @@ import (
 )
 
 func (s *Server) registerModelRoutes() {
-	s.registerSingleMethodRoute(http.MethodGet, "/v1/models", s.handleModels, jsonMethodNotAllowed(http.MethodGet))
-	s.registerDynamicGETRoute("/v1/models/{model...}", s.handleModelGet, jsonMethodNotAllowed(http.MethodGet))
+	s.registerPublicSingleMethodRoute(http.MethodGet, "/v1/models", s.handleModels, jsonMethodNotAllowed(http.MethodGet))
+	s.registerPublicDynamicGETRoute("/v1/models/{model...}", s.handleModelGet, jsonMethodNotAllowed(http.MethodGet))
 	s.mux.HandleFunc("/v1/models/", s.handleModel)
-	s.registerSingleMethodRoute(http.MethodGet, "/v1beta/models", s.handleGeminiModels, jsonMethodNotAllowed(http.MethodGet))
-	s.registerDynamicGETRoute("/v1beta/models/{model...}", s.handleGeminiModelGetRoute, geminiModelHeadFallback)
+	s.registerPublicSingleMethodRoute(http.MethodGet, "/v1beta/models", s.handleGeminiModels, jsonMethodNotAllowed(http.MethodGet))
+	s.registerPublicDynamicGETRoute("/v1beta/models/{model...}", s.handleGeminiModelGetRoute, geminiModelHeadFallback)
 	s.registerDynamicMethodRoute(http.MethodPost, "/v1beta/models/{model...}", s.handleGeminiModelPostRoute)
+	for _, action := range []string{"generateContent", "streamGenerateContent", "countTokens"} {
+		s.registerPublicGatewayOperation(http.MethodPost, "/v1beta/models/{model}:"+action)
+	}
 	s.mux.HandleFunc("/v1beta/models/", s.handleGeminiModel)
 }
 
@@ -248,6 +251,13 @@ func (s *Server) handleStreamingGemini(w http.ResponseWriter, r *http.Request, r
 		s.store.MarkRouteUsed(route.Route.ID)
 		s.store.MarkProviderResourceUsed(routeResourceID(route))
 	}
+	// StreamOutputCommitted stays unwired: it would keep the full TPM
+	// reservation on an interrupted stream with no provider token usage
+	// (store_routing_calls.go), changing quota behavior beyond this
+	// observability-only change. FirstByteAt and StreamFailed only label
+	// observability output, so wiring them is safe.
+	routed.Call.FirstByteAt = tracker.firstByteTime(streamErr == nil)
+	routed.Call.StreamFailed = streamErr != nil && tracker.Wrote()
 	s.finishRoutedCall(r, GatewayCallCompletion{
 		Call:            routed.Call,
 		Route:           route,
@@ -358,6 +368,6 @@ func geminiModelObject(model Model) map[string]any {
 		"description":                "TokenHub routed model",
 		"inputTokenLimit":            inputLimit,
 		"outputTokenLimit":           32768,
-		"supportedGenerationMethods": []string{"generateContent", "countTokens"},
+		"supportedGenerationMethods": []string{"generateContent", "streamGenerateContent", "countTokens"},
 	}
 }

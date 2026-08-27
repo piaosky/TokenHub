@@ -23,6 +23,14 @@ Language: [English](../user-guide.md) | 简体中文 | [日本語](../ja/user-gu
 4. 选择一个模型 ID，调用 `POST /v1/chat/completions`、`POST /v1/messages`、`POST /v1/responses` 或 `POST /v1/embeddings`。
 5. 在 **用量统计** 和 **请求日志** 中查看请求、Token、成本和错误。
 
+控制台中的「接口文档」仍是面向上手的引导页。需要完整的交互式和机器可读网关合约时，请在私有部署中打开 `http://localhost:8080/docs`，或将 `http://localhost:8080/openapi.json` 导入 API 客户端、SDK 生成器、测试工具或企业 API 目录。文档页中输入的项目 Key 只保存在浏览器内存中。
+
+## 查看单个 API Key 的用量
+
+在 **Key 管理** 中点击某个 Key 的「用量」，即可打开独立用量页。页面展示请求数、成功率、延迟、详细 Token 分类、对外预估成本、模型与错误分布，以及可分页的请求明细。可以选择最近 7 天、30 天、90 天，或者最长 366 天的自定义 UTC 日期范围。
+
+额度区域会把当前 UTC 日/月计数与有效上限进行比较；有效上限由 Key、项目、团队和全局额度策略合并后得出。统计严格属于当前保存的 Key ID，轮换前后的 Key 只展示关联关系，不会合并用量。启用审计快照时，请求内容仍遵循现有的脱敏和截断规则，接口永远不会返回完整 API Key。
+
 ## 在演练场测试模型
 
 打开控制台中的「模型演练场」，无需编写 API 脚本即可测试可用的聊天模型。每次响应都会展示流式或缓冲模式、可测量时的 TTFT、输出吞吐、总耗时、完整上下文输入 Tokens、输出 Tokens、估算成本、本地完成时间和 Request ID。展开响应可查看实际响应详情；只有拥有路由读取权限的角色才能看到 Provider 和路由内部信息。
@@ -93,6 +101,7 @@ curl --request POST \
 | `model` | 是 | 必须来自 `GET /v1/models` |
 | `messages` | 是 | `system`、`user`、`assistant` 消息数组 |
 | `max_tokens` | 否 | 最大生成 tokens |
+| `max_completion_tokens` | 否 | OpenAI 兼容的最大生成 tokens；两个输出 Token 上限字段同时存在时，TokenHub 使用较大值 |
 | `temperature` | 否 | 采样温度 |
 | `reasoning_effort` | 否 | 支持该参数的模型和路由所使用的推理强度 |
 | `stream` | 否 | `true` 时返回 SSE 流 |

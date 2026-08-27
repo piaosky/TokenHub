@@ -965,6 +965,36 @@ func (s *GormStore) stopInFlightLeaseHeartbeat(leaseID string) error {
 	return nil
 }
 
+func userConcurrencyLeaseID(requestID string) string {
+	return strings.TrimSpace(requestID) + ":user"
+}
+
+func requestConcurrencyLeaseIDs(requestID string) []string {
+	requestID = strings.TrimSpace(requestID)
+	if requestID == "" {
+		return nil
+	}
+	return []string{requestID, userConcurrencyLeaseID(requestID)}
+}
+
+func (s *GormStore) stopRequestConcurrencyHeartbeats(requestID string) error {
+	var result error
+	for _, leaseID := range requestConcurrencyLeaseIDs(requestID) {
+		if err := s.stopInFlightLeaseHeartbeat(leaseID); err != nil {
+			result = err
+		}
+	}
+	return result
+}
+
+func (s *GormStore) deleteRequestConcurrencyLeases(tx *gorm.DB, requestID string) error {
+	leaseIDs := requestConcurrencyLeaseIDs(requestID)
+	if len(leaseIDs) == 0 {
+		return nil
+	}
+	return tx.Delete(&InFlightLease{}, "id IN ?", leaseIDs).Error
+}
+
 // ReleaseProviderResourceCapacity releases concurrency bookkeeping without
 // treating a local coordination failure as an upstream provider failure.
 func (s *GormStore) ReleaseProviderResourceCapacity(resourceID string, leaseID string) {
@@ -1042,13 +1072,19 @@ func (s *GormStore) CheckProviderResourceCapacity(ctx context.Context, resourceI
 		if err != nil {
 			return err
 		}
+		if resource.Status != StatusActive {
+			return NewHTTPError(http.StatusServiceUnavailable, "provider_resource_disabled", "Provider resource is disabled")
+		}
 		if !resource.Healthy {
 			// Half-open admission. The resource is parked; the trial is claimed by
 			// pushing cooldown_until into the future, which both rejects every
 			// concurrent request below and pre-arms the next window if this trial
 			// fails. The UPDATE is guarded by the deadline it read, so across
 			// replicas exactly one caller can win.
-			if resource.CooldownUntil == nil || now.Before(*resource.CooldownUntil) {
+			if resource.CooldownUntil == nil {
+				return NewHTTPError(http.StatusServiceUnavailable, "provider_resource_unhealthy", "Provider resource is unhealthy")
+			}
+			if now.Before(*resource.CooldownUntil) {
 				return NewHTTPError(http.StatusTooManyRequests, "provider_resource_cooling_down", "Provider resource is cooling down")
 			}
 			nextDeadline := now.Add(s.cooldownWindow(resource.FailureCount))
